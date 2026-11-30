@@ -1,0 +1,166 @@
+@import "tailwindcss";
+
+@font-face {
+  font-family: "Thmanyah Sans";
+  src: url("../assets/fonts/thmanyah-sans-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Thmanyah Sans";
+  src: url("../assets/fonts/thmanyah-sans-Medium.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Thmanyah Sans";
+  src: url("../assets/fonts/thmanyah-sans-Bold.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@theme {
+  --font-sans: "Thmanyah Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+:root {
+  /* Tier 1: Primitive Tokens — Obsidian Pro Cinema */
+  --raw-obsidian-950: #0B0C0E;
+  --raw-obsidian-900: #121417;
+  --raw-obsidian-850: #191C21;
+  --raw-obsidian-800: #23272F;
+  --raw-obsidian-700: #323844;
+  --raw-ivory-50: #F5F6F8;
+  --raw-slate-400: #A0A7B4;
+  --raw-slate-500: #737B8A;
+  --raw-amber-500: #E5A032;
+  --raw-amber-400: #EEB24D;
+  --raw-amber-600: #C8861E;
+  --raw-emerald-400: #34D399;
+  --raw-red-400: #F87171;
+
+  /* Tier 2: Semantic Tokens */
+  --bg-canvas: var(--raw-obsidian-950);
+  --bg-surface: var(--raw-obsidian-900);
+  --bg-hover: var(--raw-obsidian-850);
+  --border-hairline: var(--raw-obsidian-800);
+  --border-strong: var(--raw-obsidian-700);
+  --text-primary: var(--raw-ivory-50);
+  --text-secondary: var(--raw-slate-400);
+  --text-muted: var(--raw-slate-500);
+  --accent-primary: var(--raw-amber-500);
+  --accent-hover: var(--raw-amber-400);
+  --accent-active: var(--raw-amber-600);
+  --accent-contrast: var(--raw-obsidian-950);
+  --status-success: var(--raw-emerald-400);
+  --status-error: var(--raw-red-400);
+
+  /* Tier 3: Component Tokens */
+  --cta-bg: var(--accent-primary);
+  --cta-bg-hover: var(--accent-hover);
+  --cta-bg-active: var(--accent-active);
+  --cta-fg: var(--accent-contrast);
+  --inspector-width: 320px;
+  --statusbar-height: 28px;
+  --focus-ring-color: var(--accent-primary);
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
+  /* Accessible focus-visible ring across all interactive controls */
+  :focus-visible {
+    outline: 2px solid var(--focus-ring-color);
+    outline-offset: 2px;
+  }
+
+  /* Subtle dark cinema scrollbars */
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: var(--bg-canvas);
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: var(--border-hairline);
+    border-radius: 3px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: var(--border-strong);
+  }
+}
+
+/* Range scrubber styling */
+input[type="range"].cinema-scrubber {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+input[type="range"].cinema-scrubber::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--border-hairline);
+}
+
+input[type="range"].cinema-scrubber::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  margin-top: -4px;
+  border-radius: 9999px;
+  background: var(--accent-primary);
+  border: 2px solid var(--bg-canvas);
+  transition: transform 120ms ease;
+}
+
+input[type="range"].cinema-scrubber:hover::-webkit-slider-thumb {
+  transform: scale(1.15);
+}
+
+input[type="range"].cinema-scrubber::-moz-range-track {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--border-hairline);
+}
+
+input[type="range"].cinema-scrubber::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 9999px;
+  background: var(--accent-primary);
+  border: 2px solid var(--bg-canvas);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
