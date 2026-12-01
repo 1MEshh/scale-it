@@ -3,6 +3,7 @@ pub mod hardware;
 pub mod pipeline;
 pub mod preview;
 pub mod sidecar;
+pub mod stream;
 
 use tokio::process::Command;
 

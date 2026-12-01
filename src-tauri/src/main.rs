@@ -8,6 +8,7 @@ mod types;
 
 use tauri::Manager;
 
+use crate::engine::stream::StreamManager;
 use crate::queue::manager::QueueManager;
 
 #[cfg(target_os = "linux")]
@@ -28,11 +29,13 @@ fn main() {
     #[cfg(target_os = "linux")]
     apply_linux_wayland_nvidia_workaround();
 
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let manager = QueueManager::new(app.handle().clone());
             app.manage(manager);
+            let stream_manager = StreamManager::new();
+            app.manage(stream_manager);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -42,7 +45,19 @@ fn main() {
             commands::enqueue_job,
             commands::cancel_job,
             commands::reveal_in_folder,
+            commands::start_watch_stream,
+            commands::seek_watch_stream,
+            commands::report_watch_progress,
+            commands::stop_watch_stream,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Scale It");
+        .build(tauri::generate_context!())
+        .expect("error while building Scale It");
+
+    app.run(|app_handle, event| {
+        if let tauri::RunEvent::Exit = event {
+            if let Some(stream_mgr) = app_handle.try_state::<StreamManager>() {
+                tauri::async_runtime::block_on(stream_mgr.shutdown());
+            }
+        }
+    });
 }

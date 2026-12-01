@@ -6,10 +6,12 @@ use tokio::process::Command;
 use crate::engine::hardware::{detect_best_tier, enumerate_gpus, probe_encoders};
 use crate::engine::preview;
 use crate::engine::sidecar::resolve_sidecars;
+use crate::engine::stream::StreamManager;
 use crate::media::probe;
 use crate::queue::manager::QueueManager;
 use crate::types::{
-    MediaInfo, PreviewResult, SystemCapabilities, TargetResolution, UpscalePreset, UpscaleRequest,
+    MediaInfo, PreviewResult, StartStreamRequest, SystemCapabilities, TargetResolution,
+    UpscalePreset, UpscaleRequest, WatchSessionInfo,
 };
 
 fn get_resource_dir(app: &AppHandle) -> Option<PathBuf> {
@@ -96,6 +98,56 @@ pub async fn cancel_job(
     id: String,
 ) -> Result<(), String> {
     state.cancel(&app, &id).await
+}
+
+#[tauri::command]
+pub async fn start_watch_stream(
+    app: AppHandle,
+    state: State<'_, StreamManager>,
+    request: StartStreamRequest,
+) -> Result<WatchSessionInfo, String> {
+    let resource_dir = get_resource_dir(&app);
+    state.start_stream(&app, request, resource_dir).await
+}
+
+#[tauri::command]
+pub async fn seek_watch_stream(
+    app: AppHandle,
+    state: State<'_, StreamManager>,
+    session_id: String,
+    target_sec: f64,
+    buffer_target_sec: Option<f64>,
+) -> Result<WatchSessionInfo, String> {
+    if let Some(target_buf) = buffer_target_sec {
+        state.set_buffer_target(&session_id, target_buf).await;
+    }
+    state.seek_stream(&app, &session_id, target_sec).await
+}
+
+#[tauri::command]
+pub async fn report_watch_progress(
+    state: State<'_, StreamManager>,
+    session_id: String,
+    playback_sec: f64,
+    buffer_target_sec: Option<f64>,
+) -> Result<(), String> {
+    state
+        .report_progress(&session_id, playback_sec, buffer_target_sec)
+        .await
+}
+
+#[tauri::command]
+pub async fn stop_watch_stream(
+    state: State<'_, StreamManager>,
+    session_id: Option<String>,
+) -> Result<(), String> {
+    match session_id {
+        Some(id) if !id.trim().is_empty() => state.stop_stream(&id).await,
+        _ => {
+            state.shutdown().await;
+            Ok(())
+        }
+    }
 }
 
 #[tauri::command]
