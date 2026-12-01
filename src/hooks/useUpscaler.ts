@@ -9,11 +9,17 @@ import type {
   OutputContainer,
   PreviewResult,
   QualityTier,
+  StartStreamRequest,
+  StreamBufferEvent,
   SystemCapabilities,
   TargetResolution,
   UpscalePreset,
   UpscaleRequest,
+  WatchSessionInfo,
 } from "../types/ipc";
+import { TARGET_LABELS } from "../utils/format";
+
+export type WorkspaceViewMode = "compare" | "watch";
 
 export interface QueueItem {
   id: string;
@@ -137,6 +143,13 @@ export function useUpscaler() {
   const [isDraggingOver, setIsDraggingOver] = useState<boolean>(false);
   const [statusMessage, setStatusMessage] = useState<string>("");
   const [outputFolder, setOutputFolder] = useState<string | null>(() => loadStoredOutputFolder());
+  const [viewMode, setViewMode] = useState<WorkspaceViewMode>("compare");
+  const [watchSession, setWatchSession] = useState<WatchSessionInfo | null>(null);
+  const [watchStartSec, setWatchStartSec] = useState<number>(0);
+  const [watchLoading, setWatchLoading] = useState<boolean>(false);
+  const [watchError, setWatchError] = useState<string | null>(null);
+  const [bufferEvent, setBufferEvent] = useState<StreamBufferEvent | null>(null);
+  const [bufferTargetSec, setBufferTargetSec] = useState<300 | 600>(300);
 
   const outputFolderRef = useRef<string | null>(outputFolder);
   outputFolderRef.current = outputFolder;
@@ -152,6 +165,20 @@ export function useUpscaler() {
     () => queue.find((item) => item.id === selectedId) ?? null,
     [queue, selectedId],
   );
+
+  const selectedItemRef = useRef<QueueItem | null>(selectedItem);
+  selectedItemRef.current = selectedItem;
+
+  const watchSessionRef = useRef<WatchSessionInfo | null>(watchSession);
+  watchSessionRef.current = watchSession;
+
+  const watchSeqRef = useRef<number>(0);
+  const seekingInFlightRef = useRef<boolean>(false);
+  const retiredSessionIdsRef = useRef<Set<string>>(new Set());
+  const bufferTargetRef = useRef<300 | 600>(bufferTargetSec);
+  bufferTargetRef.current = bufferTargetSec;
+  const watchResumeSecRef = useRef<number>(0);
+  const prevWatchItemIdRef = useRef<string | null>(null);
 
   // Detect system hardware and FFmpeg/libplacebo capabilities on mount
   useEffect(() => {
@@ -444,6 +471,272 @@ export function useUpscaler() {
     );
   }, []);
 
+  // Listen for backend live stream buffer events
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let disposed = false;
+    let unlistenFn: (() => void) | undefined;
+
+    listen<StreamBufferEvent>("stream-buffer", (event) => {
+      if (disposed) return;
+      const payload = event.payload;
+      if (retiredSessionIdsRef.current.has(payload.sessionId)) {
+        return;
+      }
+      if (
+        !seekingInFlightRef.current &&
+        watchSessionRef.current &&
+        payload.sessionId !== watchSessionRef.current.sessionId
+      ) {
+        return;
+      }
+      setBufferEvent(payload);
+      if (payload.state === "error" && payload.error) {
+        setWatchError(payload.error);
+      }
+    })
+      .then((unlisten) => {
+        if (disposed) {
+          unlisten();
+        } else {
+          unlistenFn = unlisten;
+        }
+      })
+      .catch(() => {
+        // Ignore outside Tauri
+      });
+
+    return () => {
+      disposed = true;
+      unlistenFn?.();
+    };
+  }, []);
+
+  const stopWatchStream = useCallback(async () => {
+    watchSeqRef.current += 1;
+    seekingInFlightRef.current = false;
+    const active = watchSessionRef.current;
+    if (active) {
+      retiredSessionIdsRef.current.add(active.sessionId);
+    }
+    watchSessionRef.current = null;
+    setWatchSession(null);
+    setWatchLoading(false);
+    setWatchError(null);
+    setBufferEvent(null);
+    setWatchStartSec(0);
+
+    if (!active || !isTauriRuntime()) return;
+    try {
+      await invoke("stop_watch_stream", { sessionId: active.sessionId });
+    } catch {
+      // Ignore if stream already exited
+    }
+  }, []);
+
+  const startWatchStream = useCallback(async (startSec = 0) => {
+    const item = selectedItemRef.current;
+    if (!item) return;
+
+    const seq = ++watchSeqRef.current;
+    seekingInFlightRef.current = false;
+    const prevSession = watchSessionRef.current;
+    if (prevSession) {
+      retiredSessionIdsRef.current.add(prevSession.sessionId);
+      watchSessionRef.current = null;
+      if (isTauriRuntime()) {
+        invoke("stop_watch_stream", { sessionId: prevSession.sessionId }).catch(() => {});
+      }
+    }
+
+    const clampedStart = Math.min(Math.max(0, startSec), Math.max(0, item.media.durationSec));
+    watchResumeSecRef.current = clampedStart;
+    setWatchSession(null);
+    setBufferEvent(null);
+    setWatchError(null);
+    setWatchStartSec(clampedStart);
+
+    if (!isTauriRuntime()) {
+      setWatchLoading(false);
+      setWatchError("Live 4K streaming requires Tauri desktop runtime.");
+      return;
+    }
+
+    setWatchLoading(true);
+    try {
+      const request: StartStreamRequest = {
+        inputPath: item.media.path,
+        target: item.target,
+        preset: item.preset,
+        encoder: item.encoder,
+        gpuId: item.gpuId,
+        startSec: clampedStart,
+        bufferTargetSec: bufferTargetRef.current,
+      };
+      const session = await invoke<WatchSessionInfo>("start_watch_stream", { request });
+      if (watchSeqRef.current !== seq) {
+        retiredSessionIdsRef.current.add(session.sessionId);
+        invoke("stop_watch_stream", { sessionId: session.sessionId }).catch(() => {});
+        return;
+      }
+      watchSessionRef.current = session;
+      setWatchSession(session);
+      setStatusMessage(`Streaming ${item.media.fileName} (${TARGET_LABELS[item.target]})`);
+    } catch (err) {
+      if (watchSeqRef.current !== seq) return;
+      const msg = err instanceof Error ? err.message : String(err);
+      setWatchError(msg);
+      setStatusMessage(`Live stream failed: ${msg}`);
+    } finally {
+      if (watchSeqRef.current === seq) {
+        setWatchLoading(false);
+      }
+    }
+  }, []);
+
+  const seekWatchStream = useCallback(
+    async (sec: number) => {
+      const item = selectedItemRef.current;
+      const currentSession = watchSessionRef.current;
+      if (!item) return;
+
+      const clampedSec = Math.min(Math.max(0, sec), Math.max(0, item.media.durationSec));
+      watchResumeSecRef.current = clampedSec;
+
+      if (!currentSession) {
+        await startWatchStream(clampedSec);
+        return;
+      }
+
+      const seq = ++watchSeqRef.current;
+      seekingInFlightRef.current = true;
+      setBufferEvent(null);
+      setWatchError(null);
+      setWatchStartSec(clampedSec);
+
+      if (!isTauriRuntime()) {
+        seekingInFlightRef.current = false;
+        setWatchLoading(false);
+        return;
+      }
+
+      setWatchLoading(true);
+      try {
+        const updated = await invoke<WatchSessionInfo | null | undefined>("seek_watch_stream", {
+          sessionId: currentSession.sessionId,
+          targetSec: clampedSec,
+          bufferTargetSec: bufferTargetRef.current,
+        });
+        if (watchSeqRef.current !== seq) {
+          if (
+            updated &&
+            typeof updated === "object" &&
+            "sessionId" in updated &&
+            updated.sessionId !== currentSession.sessionId
+          ) {
+            retiredSessionIdsRef.current.add(updated.sessionId);
+            invoke("stop_watch_stream", { sessionId: updated.sessionId }).catch(() => {});
+          }
+          return;
+        }
+        if (updated && typeof updated === "object" && "sessionId" in updated) {
+          if (updated.sessionId !== currentSession.sessionId) {
+            retiredSessionIdsRef.current.add(currentSession.sessionId);
+          }
+          watchSessionRef.current = updated;
+          setWatchSession(updated);
+        } else {
+          const refreshed = { ...currentSession };
+          watchSessionRef.current = refreshed;
+          setWatchSession(refreshed);
+        }
+      } catch (err) {
+        if (watchSeqRef.current !== seq) return;
+        const msg = err instanceof Error ? err.message : String(err);
+        setWatchError(msg);
+        setStatusMessage(`Seek failed: ${msg}`);
+      } finally {
+        if (watchSeqRef.current === seq) {
+          seekingInFlightRef.current = false;
+          setWatchLoading(false);
+        }
+      }
+    },
+    [startWatchStream],
+  );
+
+  const reportWatchProgress = useCallback(async (playbackSec: number) => {
+    watchResumeSecRef.current = playbackSec;
+    const active = watchSessionRef.current;
+    if (!active || !isTauriRuntime()) return;
+    try {
+      await invoke("report_watch_progress", {
+        sessionId: active.sessionId,
+        playbackSec,
+        bufferTargetSec: bufferTargetRef.current,
+      });
+    } catch {
+      // Ignore transient progress reporting failures
+    }
+  }, []);
+
+  const changeBufferTarget = useCallback((sec: 300 | 600) => {
+    bufferTargetRef.current = sec;
+    setBufferTargetSec(sec);
+    const active = watchSessionRef.current;
+    if (active && isTauriRuntime()) {
+      invoke("report_watch_progress", {
+        sessionId: active.sessionId,
+        playbackSec: watchResumeSecRef.current,
+        bufferTargetSec: sec,
+      }).catch(() => {});
+    }
+  }, []);
+
+  // Automatically start watch stream in Watch mode and stop when leaving Watch or changing files
+  const watchItemId = selectedItem?.id ?? null;
+  const watchInputPath = selectedItem?.media.path ?? null;
+  const watchTarget = selectedItem?.target ?? null;
+  const watchPreset = selectedItem?.preset ?? null;
+  const watchEncoder = selectedItem?.encoder ?? null;
+  const watchGpuId = selectedItem?.gpuId ?? null;
+
+  useEffect(() => {
+    if (viewMode !== "watch" || !watchItemId || !watchInputPath) {
+      prevWatchItemIdRef.current = watchItemId;
+      watchResumeSecRef.current = 0;
+      if (watchSessionRef.current) {
+        void stopWatchStream();
+      } else {
+        setWatchLoading(false);
+        setWatchError(null);
+        setBufferEvent(null);
+      }
+      return;
+    }
+
+    if (prevWatchItemIdRef.current !== watchItemId) {
+      watchResumeSecRef.current = 0;
+      prevWatchItemIdRef.current = watchItemId;
+    }
+
+    void startWatchStream(watchResumeSecRef.current);
+
+    return () => {
+      void stopWatchStream();
+    };
+  }, [
+    viewMode,
+    watchItemId,
+    watchInputPath,
+    watchTarget,
+    watchPreset,
+    watchEncoder,
+    watchGpuId,
+    startWatchStream,
+    stopWatchStream,
+  ]);
+
   // Debounced live split-frame preview generation
   const previewInputPath = selectedItem?.media.path ?? null;
   const previewTarget = selectedItem?.target ?? null;
@@ -454,6 +747,10 @@ export function useUpscaler() {
       setPreview(null);
       setPreviewError(null);
       setPreviewLoading(false);
+      return;
+    }
+
+    if (viewMode !== "compare") {
       return;
     }
 
@@ -495,7 +792,7 @@ export function useUpscaler() {
     return () => {
       window.clearTimeout(timer);
     };
-  }, [previewInputPath, previewTarget, previewPreset, timestampSec]);
+  }, [viewMode, previewInputPath, previewTarget, previewPreset, timestampSec]);
 
   const chooseOutputFolder = useCallback(async (): Promise<string | null> => {
     if (!isTauriRuntime()) {
@@ -644,13 +941,14 @@ export function useUpscaler() {
       if (target?.progress.status === "running") {
         await cancelJob(id);
       }
-      setQueue((prev) => {
-        const next = prev.filter((item) => item.id !== id);
-        if (selectedId === id) {
-          setSelectedId(next[0]?.id ?? null);
-        }
-        return next;
-      });
+      const nextQueue = queueRef.current.filter((item) => item.id !== id);
+      setQueue(nextQueue);
+      if (selectedId === id) {
+        setSelectedId(nextQueue[0]?.id ?? null);
+      }
+      if (nextQueue.length === 0) {
+        setViewMode("compare");
+      }
     },
     [cancelJob, selectedId],
   );
@@ -688,5 +986,18 @@ export function useUpscaler() {
     cancelJob,
     removeItem,
     revealOutput,
+    viewMode,
+    setViewMode,
+    watchSession,
+    watchStartSec,
+    watchLoading,
+    watchError,
+    bufferEvent,
+    bufferTargetSec,
+    startWatchStream,
+    seekWatchStream,
+    reportWatchProgress,
+    stopWatchStream,
+    changeBufferTarget,
   };
 }

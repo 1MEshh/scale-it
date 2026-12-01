@@ -37,23 +37,28 @@ const PRESET_OPTIONS: Array<{
 }> = [
   {
     id: "cinema",
-    label: "AI Studio",
-    description: "Real-ESRGAN video net + CAS sharpening",
+    label: "Cinema 4K",
+    description: "ArtCNN neural shader + GPU CAS",
   },
   {
     id: "anime",
-    label: "AI Anime",
-    description: "Crisp cel lines and clean flat shading",
+    label: "Anime 4K",
+    description: "Anime4K CNN shader + GPU CAS",
   },
   {
     id: "gaming",
-    label: "AI Max Detail",
-    description: "4x blind texture reconstruction (slower)",
+    label: "Gaming 4K",
+    description: "FSRCNNX crisp shader + GPU CAS",
   },
   {
     id: "fast",
-    label: "Fast Shader",
-    description: "Real-time GPU libplacebo + CAS",
+    label: "Express 4K",
+    description: "EWA Lanczos Sharp + GPU CAS (fastest)",
+  },
+  {
+    id: "deep_ai",
+    label: "Deep AI (Slow)",
+    description: "Real-ESRGAN 4x · short clips only",
   },
 ];
 

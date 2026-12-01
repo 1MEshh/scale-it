@@ -1,5 +1,5 @@
 export type TargetResolution = "1080p" | "2k" | "4k";
-export type UpscalePreset = "cinema" | "anime" | "gaming" | "fast";
+export type UpscalePreset = "cinema" | "anime" | "gaming" | "fast" | "deep_ai";
 export type QualityTier = "balanced" | "high" | "near_lossless";
 export type OutputContainer = "mkv" | "mp4";
 
@@ -70,5 +70,33 @@ export interface JobProgressEvent {
   etaSec: number | null;
   status: "queued" | "running" | "done" | "cancelled" | "error";
   outputPath?: string;
+  error?: string;
+}
+
+export interface StartStreamRequest {
+  inputPath: string;
+  target: TargetResolution;
+  preset: UpscalePreset;
+  encoder: string;
+  gpuId: number;
+  startSec: number;
+  bufferTargetSec: number;
+}
+
+export interface WatchSessionInfo {
+  sessionId: string;
+  playlistUrl: string;
+  subtitlesUrl: string | null;
+  durationSec: number;
+  targetWidth: number;
+  targetHeight: number;
+}
+
+export interface StreamBufferEvent {
+  sessionId: string;
+  bufferedUntilSec: number;
+  bufferedAheadSec: number;
+  fps: number;
+  state: "buffering" | "throttled" | "ready" | "eof" | "stopped" | "error";
   error?: string;
 }

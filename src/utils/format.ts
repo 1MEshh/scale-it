@@ -25,6 +25,28 @@ export function formatTimestamp(seconds: number): string {
   return `${String(mins).padStart(2, "0")}:${secStr}`;
 }
 
+/** Format playback seconds as MM:SS or H:MM:SS for player time readouts. */
+export function formatPlaybackClock(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return "00:00";
+  const whole = Math.floor(seconds);
+  const hrs = Math.floor(whole / 3600);
+  const mins = Math.floor((whole % 3600) / 60);
+  const secs = whole % 60;
+  if (hrs > 0) {
+    return `${hrs}:${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+  }
+  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+}
+
+/** Format buffered-ahead duration as +Xm YYs for the live stream HUD. */
+export function formatBufferAhead(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds <= 0) return "+0m 00s";
+  const whole = Math.floor(seconds);
+  const mins = Math.floor(whole / 60);
+  const secs = whole % 60;
+  return `+${mins}m ${String(secs).padStart(2, "0")}s`;
+}
+
 /** Format ETA seconds as compact human-readable duration (e.g. 1m 24s). */
 export function formatEta(etaSec: number | null): string {
   if (etaSec === null || !Number.isFinite(etaSec) || etaSec < 0) return "--";
