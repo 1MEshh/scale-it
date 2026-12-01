@@ -1,6 +1,6 @@
 # Maintainer: Scale It Contributors <noreply@scaleit.io>
 pkgname=scale-it
-pkgver=1.1.0
+pkgver=1.2.0
 pkgrel=1
 pkgdesc="Consumer GPU video upscaler powered by FFmpeg, libplacebo, and Real-ESRGAN"
 arch=('x86_64')

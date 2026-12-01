@@ -1,6 +1,6 @@
 [package]
 name = "scale-it"
-version = "1.1.0"
+version = "1.2.0"
 description = "Consumer GPU video upscaler powered by FFmpeg and libplacebo"
 authors = ["Scale It Contributors"]
 license = "MIT"

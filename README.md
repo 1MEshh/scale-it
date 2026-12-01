@@ -2,9 +2,15 @@
 
 ![Scale It preview](docs/screenshot.png)
 
-A simple desktop app for upscaling videos on Windows and Linux. Drop a video, inspect the before-and-after preview up to 400% zoom, pick an output folder, and export at `1080p`, `2K`, or `4K`.
+A simple desktop app for upscaling videos on Windows and Linux. Drop a video to watch it live in upscaled 4K right away, or inspect the before-and-after preview up to 400% zoom, pick an output folder, and export at `1080p`, `2K`, or `4K`.
 
 Original color space, HDR10 metadata, audio tracks, subtitles, and chapters are kept untouched.
+
+## Watch Live
+
+Drag and drop any video and switch to **Watch Live** to play it in upscaled 4K immediately, with no export required.
+
+Scale It upscales video on the fly into a YouTube-style 5–10 minute rolling ahead buffer served over a local loopback HLS stream (`127.0.0.1`), so playback stays smooth without writing a full output file to disk.
 
 ## Download & Install
 
@@ -29,10 +35,13 @@ curl -fsSL https://raw.githubusercontent.com/1MEshh/scale-it/main/scripts/instal
 
 | Mode | What it uses | Best for |
 | :--- | :--- | :--- |
-| `AI Studio` | `realesr-animevideov3` + `cas` | Movies, TV shows, general 4K upscaling (default) |
-| `AI Anime` | `realesr-animevideov3` (2x/3x/4x) | Anime and 2D animation |
-| `AI Max Detail` | `realesrgan-x4plus` (4x) | Short clips where you want maximum detail |
-| `Fast Shader` | `libplacebo` (`ArtCNN` + `cas`) | Fast upscaling for long movies |
+| `Cinema 4K` | `libplacebo` (`ArtCNN_C4F16` + `CAS_Sharp`) | Movies, TV shows, general 4K upscaling (default) |
+| `Anime 4K` | `libplacebo` (`Anime4K` + `CAS_Sharp`) | Anime and 2D animation |
+| `Gaming 4K` | `libplacebo` (`FSRCNNX` + `CAS_Sharp`) | Gameplay and sharp UI or text |
+| `Express 4K` | `libplacebo` (`ewa_lanczossharp` + `CAS_Sharp`) | Fastest GPU shader upscaling for long videos and Watch Live |
+| `Deep AI (Slow)` | `realesrgan-ncnn-vulkan` | Short clips where you want heavy per-frame AI reconstruction |
+
+On an NVIDIA RTX 3060, the four GPU shader modes export a 30-minute video to 4K in roughly 5.5–7 minutes. `Deep AI (Slow)` runs frame-by-frame Real-ESRGAN inference and is meant for short clips.
 
 ## Hardware Support
 
