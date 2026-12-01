@@ -1,0 +1,69 @@
+# Maintainer: Scale It Contributors <noreply@scaleit.io>
+pkgname=scale-it
+pkgver=1.1.0
+pkgrel=1
+pkgdesc="Consumer GPU video upscaler powered by FFmpeg, libplacebo, and Real-ESRGAN"
+arch=('x86_64')
+url="https://github.com/scale-it/scale-it"
+license=('MIT')
+depends=(
+  'ffmpeg'
+  'libplacebo'
+  'vulkan-icd-loader'
+  'webkit2gtk-4.1'
+  'gtk3'
+)
+makedepends=(
+  'rust'
+  'cargo'
+  'nodejs'
+  'npm'
+  'pkgconf'
+  'openssl'
+)
+options=('!lto')
+source=(
+  "${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}.tar.gz"
+  "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesrgan-ncnn-vulkan-20220424-ubuntu.zip"
+)
+sha256sums=(
+  'SKIP'
+  'e5aa6eb131234b87c0c51f82b89390f5e3e642b7b70f2b9bbe95b6a285a40c96'
+)
+
+build() {
+  cd "${srcdir}/${pkgname}-${pkgver}"
+  npm ci
+  npm run tauri build -- --no-bundle
+}
+
+package() {
+  cd "${srcdir}/${pkgname}-${pkgver}"
+
+  install -Dm755 "src-tauri/target/release/scale-it" "${pkgdir}/usr/bin/scale-it"
+  install -Dm644 "src-tauri/icons/logo.svg" "${pkgdir}/usr/share/icons/hicolor/scalable/apps/scale-it.svg"
+  install -Dm644 "src-tauri/icons/128x128.png" "${pkgdir}/usr/share/icons/hicolor/128x128/apps/scale-it.png"
+
+  install -Dm644 /dev/stdin "${pkgdir}/usr/share/applications/scale-it.desktop" <<'EOF'
+[Desktop Entry]
+Name=Scale It
+Comment=GPU-accelerated video upscaler
+Exec=/usr/bin/scale-it %U
+Icon=scale-it
+Terminal=false
+Type=Application
+Categories=AudioVideo;Video;
+StartupWMClass=scale-it
+EOF
+
+  if [ -d "src-tauri/resources/shaders" ]; then
+    install -d "${pkgdir}/usr/share/scale-it/shaders"
+    install -Dm644 src-tauri/resources/shaders/* "${pkgdir}/usr/share/scale-it/shaders/"
+  fi
+
+  install -Dm755 "${srcdir}/realesrgan-ncnn-vulkan" "${pkgdir}/usr/share/scale-it/ai/realesrgan-ncnn-vulkan"
+  install -d "${pkgdir}/usr/share/scale-it/ai/models"
+  install -Dm644 "${srcdir}/models/"* "${pkgdir}/usr/share/scale-it/ai/models/"
+
+  install -Dm644 "LICENSE" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}
