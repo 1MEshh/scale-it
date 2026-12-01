@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use crate::engine::sidecar::resolve_shader_path;
 use crate::types::{
     MediaInfo, OutputContainer, QualityTier, UpscalePreset, UpscaleRequest,
 };
@@ -31,14 +32,58 @@ pub struct PipelineConfig {
     pub use_libplacebo: bool,
 }
 
-/// Return the shader filename for a given `UpscalePreset`, or `None` for `Fast`.
+/// Return the shader filename for a given `UpscalePreset`, or `None` for `Fast` / `DeepAi`.
 pub fn shader_filename_for_preset(preset: UpscalePreset) -> Option<&'static str> {
     match preset {
         UpscalePreset::Cinema => Some("ArtCNN_C4F16.glsl"),
         UpscalePreset::Anime => Some("Anime4K_Upscale_CNN_x2_M.glsl"),
         UpscalePreset::Gaming => Some("FSRCNNX_x2_8-0-4-1.glsl"),
-        UpscalePreset::Fast => None,
+        UpscalePreset::Fast | UpscalePreset::DeepAi => None,
     }
+}
+
+/// Compose a GPU-resident `libplacebo` shader combining the preset's upscaler (if any) with `CAS_Sharp.glsl`.
+/// Writes `scaleit_<Preset>.glsl` into `cache_dir` only when missing or content changes, or returns `CAS_Sharp.glsl` directly for `Fast`.
+pub fn compose_gpu_shader(
+    preset: UpscalePreset,
+    resource_dir: Option<&Path>,
+    cache_dir: &Path,
+) -> Result<Option<PathBuf>, String> {
+    let cas_path = resolve_shader_path("CAS_Sharp.glsl", resource_dir)?;
+    let Some(upscaler_fname) = shader_filename_for_preset(preset) else {
+        return Ok(Some(cas_path));
+    };
+
+    let upscaler_path = resolve_shader_path(upscaler_fname, resource_dir)?;
+    let upscaler_src = std::fs::read_to_string(&upscaler_path)
+        .map_err(|e| format!("Failed to read upscaler shader {}: {e}", upscaler_path.display()))?;
+    let cas_src = std::fs::read_to_string(&cas_path)
+        .map_err(|e| format!("Failed to read CAS shader {}: {e}", cas_path.display()))?;
+
+    let composed = format!("{upscaler_src}\n\n{cas_src}");
+    std::fs::create_dir_all(cache_dir)
+        .map_err(|e| format!("Failed to create shader cache directory: {e}"))?;
+
+    let composed_path = cache_dir.join(format!("scaleit_{preset:?}.glsl"));
+    let needs_write = match std::fs::read_to_string(&composed_path) {
+        Ok(existing) => existing != composed,
+        Err(_) => true,
+    };
+
+    if needs_write {
+        let tmp_path = cache_dir.join(format!(
+            ".scaleit_{preset:?}.{}.tmp",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::write(&tmp_path, composed.as_bytes())
+            .map_err(|e| format!("Failed to write composed shader: {e}"))?;
+        if let Err(e) = std::fs::rename(&tmp_path, &composed_path) {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(format!("Failed to finalize composed shader: {e}"));
+        }
+    }
+
+    Ok(Some(composed_path))
 }
 
 /// Map `QualityTier` to CQ/CRF integer value.
@@ -104,7 +149,7 @@ pub fn escape_ffmpeg_filter_path(path: &Path) -> String {
         .replace(';', "\\;")
 }
 
-/// Build the `libplacebo` (or `scale` fallback) video filter string with CAS sharpening.
+/// Build the `libplacebo` (or `scale` fallback) video filter string keeping pixels GPU-resident via `:format=...`.
 pub fn build_video_filter(
     target_w: u32,
     target_h: u32,
@@ -131,7 +176,7 @@ pub fn build_video_filter(
         filter.push_str(&format!(":shader_cache={escaped}"));
     }
 
-    filter.push_str(&format!(",cas=strength=0.45,format={output_pix_fmt}"));
+    filter.push_str(&format!(":format={output_pix_fmt}"));
     filter
 }
 
@@ -150,7 +195,7 @@ pub fn append_encoder_flags(args: &mut Vec<String>, encoder: &str, quality: Qual
                 "-cq".to_string(),
                 cq,
                 "-preset".to_string(),
-                "p5".to_string(),
+                "p4".to_string(),
             ]);
         }
         "hevc_amf" | "h264_amf" | "av1_amf" => {
@@ -195,13 +240,7 @@ pub fn select_output_pix_fmt(encoder: &str, media: &MediaInfo) -> &'static str {
         "h264_nvenc" | "h264_amf" | "h264_qsv" | "hevc_vaapi" | "h264_vaapi" | "av1_vaapi" => {
             "nv12"
         }
-        "libx265" => {
-            if want_10bit {
-                "yuv420p10le"
-            } else {
-                "yuv420p"
-            }
-        }
+        "libx265" if want_10bit => "yuv420p10le",
         _ => "yuv420p",
     }
 }
@@ -417,7 +456,9 @@ mod tests {
         assert!(vf.contains("w=3840:h=2160:upscaler=ewa_lanczossharp"));
         assert!(vf.contains("custom_shader_path=/shaders/ArtCNN_C4F16.glsl"));
         assert!(vf.contains("shader_cache=/tmp/cache"));
-        assert!(vf.ends_with(",cas=strength=0.45,format=p010le"));
+        assert!(vf.ends_with(":format=p010le"));
+        assert!(!vf.contains(",cas="));
+        assert!(!vf.contains(",format="));
 
         let fallback_vf = build_video_filter(1920, 1080, None, None, "rgb24", false);
         assert_eq!(
@@ -427,7 +468,82 @@ mod tests {
 
         assert!(args.contains(&"-cq".to_string()));
         assert!(args.contains(&"19".to_string()));
+        assert!(args.contains(&"-preset".to_string()));
+        assert!(args.contains(&"p4".to_string()));
         assert!(args.last().unwrap().ends_with(".scaleit.job-123.mkv"));
+    }
+
+    #[test]
+    fn test_compose_gpu_shader_presets_and_caching() {
+        let base = std::env::temp_dir().join(format!("scaleit_shader_compose_{}", uuid::Uuid::new_v4()));
+        let res_shaders = base.join("resources").join("shaders");
+        let cache_dir = base.join("cache");
+        std::fs::create_dir_all(&res_shaders).unwrap();
+
+        std::fs::write(res_shaders.join("CAS_Sharp.glsl"), "//!HOOK OUTPUT\nCAS_BODY\n").unwrap();
+        std::fs::write(res_shaders.join("ArtCNN_C4F16.glsl"), "//!HOOK LUMA\nARTCNN\n").unwrap();
+        std::fs::write(
+            res_shaders.join("Anime4K_Upscale_CNN_x2_M.glsl"),
+            "//!HOOK MAIN\nANIME4K\n",
+        )
+        .unwrap();
+        std::fs::write(
+            res_shaders.join("FSRCNNX_x2_8-0-4-1.glsl"),
+            "//!HOOK LUMA\nFSRCNNX\n",
+        )
+        .unwrap();
+
+        assert_eq!(shader_filename_for_preset(UpscalePreset::Cinema), Some("ArtCNN_C4F16.glsl"));
+        assert_eq!(
+            shader_filename_for_preset(UpscalePreset::Anime),
+            Some("Anime4K_Upscale_CNN_x2_M.glsl")
+        );
+        assert_eq!(
+            shader_filename_for_preset(UpscalePreset::Gaming),
+            Some("FSRCNNX_x2_8-0-4-1.glsl")
+        );
+        assert_eq!(shader_filename_for_preset(UpscalePreset::Fast), None);
+        assert_eq!(shader_filename_for_preset(UpscalePreset::DeepAi), None);
+
+        let cinema_path = compose_gpu_shader(UpscalePreset::Cinema, Some(&base), &cache_dir)
+            .unwrap()
+            .unwrap();
+        assert_eq!(cinema_path, cache_dir.join("scaleit_Cinema.glsl"));
+        let cinema_src = std::fs::read_to_string(&cinema_path).unwrap();
+        assert_eq!(cinema_src, "//!HOOK LUMA\nARTCNN\n\n\n//!HOOK OUTPUT\nCAS_BODY\n");
+
+        // Second call when unchanged preserves the file
+        let mtime_before = std::fs::metadata(&cinema_path).unwrap().modified().unwrap();
+        let cinema_path_2 = compose_gpu_shader(UpscalePreset::Cinema, Some(&base), &cache_dir)
+            .unwrap()
+            .unwrap();
+        assert_eq!(cinema_path_2, cinema_path);
+        assert_eq!(
+            std::fs::metadata(&cinema_path_2).unwrap().modified().unwrap(),
+            mtime_before
+        );
+
+        let anime_path = compose_gpu_shader(UpscalePreset::Anime, Some(&base), &cache_dir)
+            .unwrap()
+            .unwrap();
+        assert!(std::fs::read_to_string(&anime_path).unwrap().contains("ANIME4K"));
+
+        let gaming_path = compose_gpu_shader(UpscalePreset::Gaming, Some(&base), &cache_dir)
+            .unwrap()
+            .unwrap();
+        assert!(std::fs::read_to_string(&gaming_path).unwrap().contains("FSRCNNX"));
+
+        let fast_path = compose_gpu_shader(UpscalePreset::Fast, Some(&base), &cache_dir)
+            .unwrap()
+            .unwrap();
+        assert_eq!(fast_path, res_shaders.join("CAS_Sharp.glsl"));
+
+        let deep_fallback = compose_gpu_shader(UpscalePreset::DeepAi, Some(&base), &cache_dir)
+            .unwrap()
+            .unwrap();
+        assert_eq!(deep_fallback, res_shaders.join("CAS_Sharp.glsl"));
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

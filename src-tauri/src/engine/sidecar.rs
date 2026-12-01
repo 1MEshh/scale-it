@@ -242,6 +242,14 @@ pub fn resolve_shader_path(
     shader_filename: &str,
     resource_dir: Option<&Path>,
 ) -> Result<PathBuf, String> {
+    if shader_filename.is_empty()
+        || shader_filename.contains('/')
+        || shader_filename.contains('\\')
+        || shader_filename.contains("..")
+    {
+        return Err(format!("Invalid shader filename: {shader_filename}"));
+    }
+
     let mut candidates = Vec::new();
 
     if let Ok(current_exe) = std::env::current_exe() {
@@ -347,6 +355,21 @@ mod tests {
         let (bin, models) = resolve_realesrgan(Some(&base)).await;
         assert_eq!(bin.as_deref(), Some(bin_path.to_string_lossy().as_ref()));
         assert_eq!(models.as_deref(), Some(models_dir.as_path()));
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn test_resolve_shader_path_from_resource_dir_and_rejects_traversal() {
+        let base = std::env::temp_dir().join(format!("scale-it-shader-{}", Uuid::new_v4()));
+        let shaders_dir = base.join("resources").join("shaders");
+        std::fs::create_dir_all(&shaders_dir).unwrap();
+        let cas = shaders_dir.join("CAS_Sharp.glsl");
+        std::fs::write(&cas, "//!HOOK OUTPUT\n").unwrap();
+
+        let resolved = resolve_shader_path("CAS_Sharp.glsl", Some(&base)).unwrap();
+        assert_eq!(resolved, cas);
+        assert!(resolve_shader_path("../evil.glsl", Some(&base)).is_err());
 
         let _ = std::fs::remove_dir_all(&base);
     }

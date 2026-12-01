@@ -6,8 +6,7 @@ use uuid::Uuid;
 
 use crate::engine::ai_pipeline::select_ai_model_and_scale;
 use crate::engine::configure_background_command;
-use crate::engine::pipeline::{build_video_filter, shader_filename_for_preset};
-use crate::engine::sidecar::resolve_shader_path;
+use crate::engine::pipeline::{build_video_filter, compose_gpu_shader};
 use crate::media::probe::{calculate_target_dimensions, probe_media};
 use crate::types::{PreviewResult, TargetResolution, UpscalePreset};
 
@@ -54,7 +53,7 @@ pub async fn generate_preview(
 
     let start = Instant::now();
 
-    if preset != UpscalePreset::Fast {
+    if preset == UpscalePreset::DeepAi {
         if let (Some(ai_bin), Some(models_dir)) = (realesrgan, realesrgan_models) {
             let orig_raw_path = preview_dir.join("orig_raw.png");
             let ai_raw_path = preview_dir.join("ai_raw.png");
@@ -95,13 +94,14 @@ pub async fn generate_preview(
         }
     }
 
-    let shader_path = match shader_filename_for_preset(preset) {
-        Some(fname) => Some(resolve_shader_path(fname, resource_dir)?),
-        None => None,
-    };
-
     let cache_dir = std::env::temp_dir().join("scale-it").join("shader-cache");
     let _ = tokio::fs::create_dir_all(&cache_dir).await;
+
+    let shader_path = if use_libplacebo {
+        compose_gpu_shader(preset, resource_dir, &cache_dir)?
+    } else {
+        None
+    };
 
     let upscaled_vf = build_video_filter(
         target_w,

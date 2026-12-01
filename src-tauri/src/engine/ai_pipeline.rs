@@ -37,7 +37,7 @@ pub fn select_ai_model_and_scale(
     target_h: u32,
 ) -> (&'static str, u32) {
     match preset {
-        UpscalePreset::Cinema | UpscalePreset::Anime => {
+        UpscalePreset::Cinema | UpscalePreset::Anime | UpscalePreset::DeepAi => {
             let scale = if target_h <= src_h.saturating_mul(2) {
                 2
             } else if target_h <= src_h.saturating_mul(3) {
@@ -123,6 +123,8 @@ pub fn build_extract_chunk_args(
         input_path.to_string(),
         "-fps_mode".to_string(),
         "passthrough".to_string(),
+        "-compression_level".to_string(),
+        "1".to_string(),
         pattern,
     ]);
     args
@@ -801,6 +803,30 @@ mod tests {
             select_ai_model_and_scale(UpscalePreset::Fast, 720, 1440),
             ("realesr-animevideov3", 2)
         );
+        // DeepAi selects adaptive animevideov3 scale
+        assert_eq!(
+            select_ai_model_and_scale(UpscalePreset::DeepAi, 1080, 2160),
+            ("realesr-animevideov3", 2)
+        );
+        assert_eq!(
+            select_ai_model_and_scale(UpscalePreset::DeepAi, 720, 2160),
+            ("realesr-animevideov3", 3)
+        );
+    }
+
+    #[test]
+    fn test_build_extract_chunk_args_uses_fast_png_compression() {
+        let chunk = VideoChunk {
+            index: 0,
+            start_sec: 5.0,
+            duration_sec: Some(5.0),
+        };
+        let args = build_extract_chunk_args("/tmp/in.mkv", Path::new("/tmp/frames"), &chunk);
+        let len = args.len();
+        assert!(len >= 3);
+        assert_eq!(args[len - 3], "-compression_level");
+        assert_eq!(args[len - 2], "1");
+        assert!(args[len - 1].ends_with("%06d.png"));
     }
 
     #[test]

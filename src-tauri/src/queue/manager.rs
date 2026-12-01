@@ -11,10 +11,10 @@ use tokio::sync::{mpsc, oneshot, Mutex};
 use crate::engine::ai_pipeline::run_ai_upscale;
 use crate::engine::configure_background_command;
 use crate::engine::pipeline::{
-    build_ffmpeg_args, build_temp_output_path, finalize_verified_output,
-    shader_filename_for_preset, PipelineConfig,
+    build_ffmpeg_args, build_temp_output_path, compose_gpu_shader, finalize_verified_output,
+    PipelineConfig,
 };
-use crate::engine::sidecar::{resolve_shader_path, resolve_sidecars};
+use crate::engine::sidecar::resolve_sidecars;
 use crate::media::probe::{calculate_target_dimensions, probe_media};
 use crate::types::{JobProgressEvent, UpscalePreset, UpscaleRequest};
 
@@ -270,7 +270,7 @@ async fn run_job(
         }
     };
 
-    let use_ai = req.preset != UpscalePreset::Fast
+    let use_ai = req.preset == UpscalePreset::DeepAi
         && sidecars.realesrgan.is_some()
         && sidecars.realesrgan_models.is_some();
 
@@ -292,19 +292,20 @@ async fn run_job(
         return;
     }
 
-    let shader_path = match shader_filename_for_preset(req.preset) {
-        Some(fname) => match resolve_shader_path(fname, resource_dir) {
-            Ok(p) => Some(p),
+    let cache_dir = std::env::temp_dir().join("scale-it").join("shader-cache");
+    let _ = tokio::fs::create_dir_all(&cache_dir).await;
+
+    let shader_path = if sidecars.has_libplacebo {
+        match compose_gpu_shader(req.preset, resource_dir, &cache_dir) {
+            Ok(p) => p,
             Err(e) => {
                 emit_progress(app, &job_id, 0.0, 0.0, None, "error", None, Some(e));
                 return;
             }
-        },
-        None => None,
+        }
+    } else {
+        None
     };
-
-    let cache_dir = std::env::temp_dir().join("scale-it").join("shader-cache");
-    let _ = tokio::fs::create_dir_all(&cache_dir).await;
 
     let cfg = PipelineConfig {
         target_width: target_w,

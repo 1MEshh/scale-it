@@ -28,6 +28,7 @@ pub enum UpscalePreset {
     Anime,
     Gaming,
     Fast,
+    DeepAi,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -124,5 +125,39 @@ pub struct JobProgressEvent {
     pub eta_sec: Option<f64>,
     pub status: String,
     pub output_path: Option<String>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartStreamRequest {
+    pub input_path: String,
+    pub target: TargetResolution,
+    pub preset: UpscalePreset,
+    pub encoder: String,
+    pub gpu_id: u32,
+    pub start_sec: f64,
+    pub buffer_target_sec: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WatchSessionInfo {
+    pub session_id: String,
+    pub playlist_url: String,
+    pub subtitles_url: Option<String>,
+    pub duration_sec: f64,
+    pub target_width: u32,
+    pub target_height: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StreamBufferEvent {
+    pub session_id: String,
+    pub buffered_until_sec: f64,
+    pub buffered_ahead_sec: f64,
+    pub fps: f64,
+    pub state: String,
     pub error: Option<String>,
 }
