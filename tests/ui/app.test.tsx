@@ -100,8 +100,8 @@ describe("App (outside Tauri runtime)", () => {
   });
 });
 
-describe("InspectorPanel v1.1.0 AI presets", () => {
-  it("renders AI Studio and all v1.1.0 presets cleanly with zero emoji", () => {
+describe("InspectorPanel v1.2.0 presets", () => {
+  it("renders all five v1.2.0 presets cleanly with zero emoji and updates preset selection", () => {
     const item = createMockQueueItem();
     const onUpdate = vi.fn();
 
@@ -117,19 +117,31 @@ describe("InspectorPanel v1.1.0 AI presets", () => {
       />,
     );
 
-    const aiStudio = screen.getByRole("radio", { name: /ai studio/i });
-    const aiAnime = screen.getByRole("radio", { name: /ai anime/i });
-    const aiMaxDetail = screen.getByRole("radio", { name: /ai max detail/i });
-    const fastShader = screen.getByRole("radio", { name: /fast shader/i });
+    const cinema = screen.getByRole("radio", { name: /cinema 4k/i });
+    const anime = screen.getByRole("radio", { name: /anime 4k/i });
+    const gaming = screen.getByRole("radio", { name: /gaming 4k/i });
+    const express = screen.getByRole("radio", { name: /express 4k/i });
+    const deepAi = screen.getByRole("radio", { name: /deep ai \(slow\)/i });
 
-    expect(aiStudio).toBeVisible();
-    expect(aiStudio).toHaveAttribute("aria-checked", "true");
-    expect(aiAnime).toBeVisible();
-    expect(aiMaxDetail).toBeVisible();
-    expect(fastShader).toBeVisible();
+    expect(cinema).toBeVisible();
+    expect(cinema).toHaveAttribute("aria-checked", "true");
+    expect(anime).toBeVisible();
+    expect(anime).toHaveAttribute("aria-checked", "false");
+    expect(gaming).toBeVisible();
+    expect(express).toBeVisible();
+    expect(deepAi).toBeVisible();
 
-    fireEvent.click(aiAnime);
+    fireEvent.click(anime);
     expect(onUpdate).toHaveBeenCalledWith("item-1", { preset: "anime" });
+
+    fireEvent.click(gaming);
+    expect(onUpdate).toHaveBeenCalledWith("item-1", { preset: "gaming" });
+
+    fireEvent.click(express);
+    expect(onUpdate).toHaveBeenCalledWith("item-1", { preset: "fast" });
+
+    fireEvent.click(deepAi);
+    expect(onUpdate).toHaveBeenCalledWith("item-1", { preset: "deep_ai" });
 
     const renderedText = container.textContent ?? "";
     expect(renderedText.trim().length).toBeGreaterThan(0);
